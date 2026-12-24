@@ -1,0 +1,52 @@
+# 放到 Fork 仓库的 .github/workflows/build-zh-apk.yml
+# 用途：编译带简体中文的 fpvDROID debug APK，不需要官方签名密钥
+name: Build fpvDROID 汉化版
+
+on:
+  workflow_dispatch:          # 手动触发
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 拉取子模块
+        run: |
+          git submodule update --init third_party/libusb third_party/wifi-sdr
+          git -C third_party/wifi-sdr submodule update --init external/devourer
+
+      - uses: cachix/install-nix-action@v31
+
+      # 缓存 Nix 依赖（mipsel 交叉工具链不在官方缓存，首次构建较慢）
+      - uses: DeterminateSystems/magic-nix-cache-action@v15
+        with:
+          use-flakehub: false
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('android/**/*.kts', 'android/gradle.properties') }}
+          restore-keys: gradle-
+
+      # 汉化文件已随仓库提交：values-zh/strings.xml
+      - name: 调整 Manifest（移除 locale|layoutDirection，使中文即时生效）
+        run: sed -i 's/|locale|layoutDirection//' android/app/src/main/AndroidManifest.xml
+
+      - name: 编译 debug APK
+        run: nix-shell --run "scripts/build-android.sh"
+
+      - name: 上传 APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: fpvDROID-zh-CN
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
